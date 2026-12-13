@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   CATEGORIES,
   Category,
-  PRODUCTS,
   Product,
+  fetchProducts,
   formatPrice,
 } from "@/lib/products";
 import {
@@ -16,14 +16,31 @@ import {
   writeCart,
 } from "@/lib/cartStorage";
 
-const productById = new Map(PRODUCTS.map((p) => [p.id, p]));
-
 export default function Shop() {
   // Null until the browser has read localStorage (avoids a server mismatch).
   const raw = useSyncExternalStore(subscribeCart, readCart, () => null);
   const cart = useMemo(() => parseCart(raw), [raw]);
   const [filter, setFilter] = useState<Category | "all">("all");
   const [orderPlaced, setOrderPlaced] = useState(false);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [productsLoaded, setProductsLoaded] = useState(false);
+  const [productsError, setProductsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchProducts()
+      .then((list) => setProducts(list))
+      .catch((e: unknown) =>
+        setProductsError(
+          e instanceof Error ? e.message : "Could not load products.",
+        ),
+      )
+      .finally(() => setProductsLoaded(true));
+  }, []);
+
+  const productById = useMemo(
+    () => new Map(products.map((p) => [p.id, p])),
+    [products],
+  );
 
   // Cart lines with the full product; drops any id no longer in the catalog.
   const lines = cart.flatMap((item) => {
@@ -38,8 +55,8 @@ export default function Shop() {
 
   const visible =
     filter === "all"
-      ? PRODUCTS
-      : PRODUCTS.filter((p) => p.category === filter);
+      ? products
+      : products.filter((p) => p.category === filter);
 
   function addToCart(productId: string) {
     setOrderPlaced(false);
@@ -99,6 +116,15 @@ export default function Shop() {
               </button>
             ))}
           </div>
+
+          {productsError && (
+            <p className="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+              {productsError}
+            </p>
+          )}
+          {!productsLoaded && (
+            <p className="mt-4 text-sm text-zinc-500">Loading products...</p>
+          )}
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             {visible.map((product) => (

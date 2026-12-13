@@ -1,0 +1,100 @@
+// Gym workouts stored in Supabase. The tables have no login, so anyone with
+// the site's publishable key can read and change them.
+import { supabase } from "@/lib/supabase";
+
+export type SetEntry = {
+  id: string;
+  reps: number;
+  weight: number;
+};
+
+export type Exercise = {
+  id: string;
+  name: string;
+  sets: SetEntry[];
+};
+
+export type Workout = {
+  id: string;
+  date: string;
+  exercises: Exercise[];
+};
+
+type SetRow = { id: string; reps: number; weight: number | string; created_at: string };
+type ExerciseRow = {
+  id: string;
+  name: string;
+  created_at: string;
+  workout_sets: SetRow[] | null;
+};
+type WorkoutRow = {
+  id: string;
+  date: string;
+  created_at: string;
+  workout_exercises: ExerciseRow[] | null;
+};
+
+const byCreated = (a: { created_at: string }, b: { created_at: string }) =>
+  a.created_at.localeCompare(b.created_at);
+
+export async function fetchWorkouts(): Promise<Workout[]> {
+  const { data, error } = await supabase
+    .from("workouts")
+    .select(
+      "id, date, created_at, workout_exercises(id, name, created_at, workout_sets(id, reps, weight, created_at))",
+    )
+    .order("date", { ascending: false })
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+
+  return ((data ?? []) as WorkoutRow[]).map((w) => ({
+    id: w.id,
+    date: w.date,
+    exercises: [...(w.workout_exercises ?? [])].sort(byCreated).map((e) => ({
+      id: e.id,
+      name: e.name,
+      sets: [...(e.workout_sets ?? [])].sort(byCreated).map((s) => ({
+        id: s.id,
+        reps: s.reps,
+        weight: Number(s.weight),
+      })),
+    })),
+  }));
+}
+
+export async function createWorkout(date: string) {
+  const { error } = await supabase.from("workouts").insert({ date });
+  if (error) throw error;
+}
+
+export async function deleteWorkout(id: string) {
+  const { error } = await supabase.from("workouts").delete().eq("id", id);
+  if (error) throw error;
+}
+
+export async function addExercise(workoutId: string, name: string) {
+  const { error } = await supabase
+    .from("workout_exercises")
+    .insert({ workout_id: workoutId, name });
+  if (error) throw error;
+}
+
+export async function deleteExercise(id: string) {
+  const { error } = await supabase
+    .from("workout_exercises")
+    .delete()
+    .eq("id", id);
+  if (error) throw error;
+}
+
+export async function addSet(exerciseId: string, reps: number, weight: number) {
+  const { error } = await supabase
+    .from("workout_sets")
+    .insert({ exercise_id: exerciseId, reps, weight });
+  if (error) throw error;
+}
+
+export async function deleteSet(id: string) {
+  const { error } = await supabase.from("workout_sets").delete().eq("id", id);
+  if (error) throw error;
+}

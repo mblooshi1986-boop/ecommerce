@@ -1,21 +1,28 @@
 "use client";
 
-import { FormEvent, useMemo, useState, useSyncExternalStore } from "react";
+import { FormEvent, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   Exercise,
   Workout,
-  parseWorkouts,
-  readWorkouts,
-  subscribeWorkouts,
-  writeWorkouts,
-} from "@/lib/workoutStorage";
-
-function newId() {
-  return crypto.randomUUID();
-}
+  addExercise,
+  addSet,
+  createWorkout,
+  deleteExercise,
+  deleteSet,
+  deleteWorkout,
+  fetchWorkouts,
+} from "@/lib/workouts";
 
 function today() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function errorMessage(error: unknown) {
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object" && "message" in error) {
+    return String((error as { message: unknown }).message);
+  }
+  return "Something went wrong.";
 }
 
 function noopSubscribe() {
@@ -31,12 +38,52 @@ function workoutVolume(workout: Workout) {
 }
 
 export default function GymTracker() {
-  // Null until the browser has read localStorage (avoids a server mismatch).
-  const raw = useSyncExternalStore(subscribeWorkouts, readWorkouts, () => null);
-  const loaded = raw !== null;
-  const workouts = useMemo(() => parseWorkouts(raw), [raw]);
-  const setWorkouts = (update: (prev: Workout[]) => Workout[]) =>
-    writeWorkouts(update(workouts));
+  const [workouts, setWorkouts] = useState<Workout[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Reload everything from Supabase after each change.
+  const refresh = useCallback(async () => {
+    try {
+      setWorkouts(await fetchWorkouts());
+      setError(null);
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setLoaded(true);
+  }, []);
+
+  // Initial load. The flag stops a late response from updating after unmount.
+  useEffect(() => {
+    let active = true;
+    fetchWorkouts()
+      .then((list) => {
+        if (active) {
+          setWorkouts(list);
+          setError(null);
+        }
+      })
+      .catch((e: unknown) => {
+        if (active) setError(errorMessage(e));
+      })
+      .finally(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Runs a change, then reloads. Shows any error instead of crashing.
+  async function run(action: () => Promise<void>) {
+    try {
+      await action();
+      await refresh();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
   // Default to today on the client; the server renders the field empty.
   const todayValue = useSyncExternalStore(noopSubscribe, today, () => "");
   const [chosenDate, setDate] = useState<string | null>(null);
@@ -44,63 +91,7 @@ export default function GymTracker() {
 
   function addWorkout() {
     if (!date) return;
-    setWorkouts((prev) =>
-      [{ id: newId(), date, exercises: [] }, ...prev].sort((a, b) =>
-        b.date.localeCompare(a.date),
-      ),
-    );
-  }
-
-  function deleteWorkout(workoutId: string) {
-    setWorkouts((prev) => prev.filter((w) => w.id !== workoutId));
-  }
-
-  function updateWorkout(
-    workoutId: string,
-    update: (w: Workout) => Workout,
-  ) {
-    setWorkouts((prev) => prev.map((w) => (w.id === workoutId ? update(w) : w)));
-  }
-
-  function addExercise(workoutId: string, name: string) {
-    updateWorkout(workoutId, (w) => ({
-      ...w,
-      exercises: [...w.exercises, { id: newId(), name, sets: [] }],
-    }));
-  }
-
-  function deleteExercise(workoutId: string, exerciseId: string) {
-    updateWorkout(workoutId, (w) => ({
-      ...w,
-      exercises: w.exercises.filter((e) => e.id !== exerciseId),
-    }));
-  }
-
-  function addSet(
-    workoutId: string,
-    exerciseId: string,
-    reps: number,
-    weight: number,
-  ) {
-    updateWorkout(workoutId, (w) => ({
-      ...w,
-      exercises: w.exercises.map((e) =>
-        e.id === exerciseId
-          ? { ...e, sets: [...e.sets, { id: newId(), reps, weight }] }
-          : e,
-      ),
-    }));
-  }
-
-  function deleteSet(workoutId: string, exerciseId: string, setId: string) {
-    updateWorkout(workoutId, (w) => ({
-      ...w,
-      exercises: w.exercises.map((e) =>
-        e.id === exerciseId
-          ? { ...e, sets: e.sets.filter((s) => s.id !== setId) }
-          : e,
-      ),
-    }));
+    run(() => createWorkout(date));
   }
 
   return (
@@ -109,9 +100,14 @@ export default function GymTracker() {
         Gym Tracker
       </h1>
       <p className="mt-1 text-sm text-zinc-500">
-        Log your workouts: exercises, sets, reps and weight. Saved in this
-        browser.
+        Log your workouts: exercises, sets, reps and weight. Saved to Supabase.
       </p>
+
+      {error && (
+        <p className="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+          {error}
+        </p>
+      )}
 
       <form
         className="mt-6 flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
@@ -139,7 +135,9 @@ export default function GymTracker() {
         </button>
       </form>
 
-      {!loaded ? null : workouts.length === 0 ? (
+      {!loaded ? (
+        <p className="mt-10 text-center text-zinc-500">Loading workouts...</p>
+      ) : workouts.length === 0 ? (
         <p className="mt-10 text-center text-zinc-500">
           No workouts yet. Create one to start logging.
         </p>
@@ -149,17 +147,17 @@ export default function GymTracker() {
             <WorkoutCard
               key={workout.id}
               workout={workout}
-              onDelete={() => deleteWorkout(workout.id)}
-              onAddExercise={(name) => addExercise(workout.id, name)}
+              onDelete={() => run(() => deleteWorkout(workout.id))}
+              onAddExercise={(name) =>
+                run(() => addExercise(workout.id, name))
+              }
               onDeleteExercise={(exerciseId) =>
-                deleteExercise(workout.id, exerciseId)
+                run(() => deleteExercise(exerciseId))
               }
               onAddSet={(exerciseId, reps, weight) =>
-                addSet(workout.id, exerciseId, reps, weight)
+                run(() => addSet(exerciseId, reps, weight))
               }
-              onDeleteSet={(exerciseId, setId) =>
-                deleteSet(workout.id, exerciseId, setId)
-              }
+              onDeleteSet={(setId) => run(() => deleteSet(setId))}
             />
           ))}
         </div>
@@ -174,7 +172,7 @@ type WorkoutCardProps = {
   onAddExercise: (name: string) => void;
   onDeleteExercise: (exerciseId: string) => void;
   onAddSet: (exerciseId: string, reps: number, weight: number) => void;
-  onDeleteSet: (exerciseId: string, setId: string) => void;
+  onDeleteSet: (setId: string) => void;
 };
 
 function WorkoutCard({
@@ -224,7 +222,7 @@ function WorkoutCard({
             exercise={exercise}
             onDelete={() => onDeleteExercise(exercise.id)}
             onAddSet={(reps, weight) => onAddSet(exercise.id, reps, weight)}
-            onDeleteSet={(setId) => onDeleteSet(exercise.id, setId)}
+            onDeleteSet={onDeleteSet}
           />
         ))}
       </div>
