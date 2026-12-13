@@ -1,26 +1,14 @@
 "use client";
 
 import { FormEvent, useMemo, useState, useSyncExternalStore } from "react";
-
-type SetEntry = {
-  id: string;
-  reps: number;
-  weight: number;
-};
-
-type Exercise = {
-  id: string;
-  name: string;
-  sets: SetEntry[];
-};
-
-type Workout = {
-  id: string;
-  date: string;
-  exercises: Exercise[];
-};
-
-const STORAGE_KEY = "gym-tracker-workouts";
+import {
+  Exercise,
+  Workout,
+  parseWorkouts,
+  readWorkouts,
+  subscribeWorkouts,
+  writeWorkouts,
+} from "@/lib/workoutStorage";
 
 function newId() {
   return crypto.randomUUID();
@@ -30,39 +18,8 @@ function today() {
   return new Date().toISOString().slice(0, 10);
 }
 
-// localStorage store: reads are cached by React, writes notify subscribers.
-const listeners = new Set<() => void>();
-
-function subscribeWorkouts(callback: () => void) {
-  listeners.add(callback);
-  window.addEventListener("storage", callback);
-  return () => {
-    listeners.delete(callback);
-    window.removeEventListener("storage", callback);
-  };
-}
-
 function noopSubscribe() {
   return () => {};
-}
-
-function readWorkouts() {
-  return localStorage.getItem(STORAGE_KEY) ?? "[]";
-}
-
-function writeWorkouts(workouts: Workout[]) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(workouts));
-  listeners.forEach((listener) => listener());
-}
-
-function parseWorkouts(raw: string | null): Workout[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
 }
 
 function workoutVolume(workout: Workout) {
