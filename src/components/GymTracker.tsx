@@ -12,6 +12,7 @@ import {
   deleteWorkout,
   fetchWorkouts,
 } from "@/lib/workouts";
+import WorkoutAgent from "@/components/WorkoutAgent";
 
 function today() {
   return new Date().toISOString().slice(0, 10);
@@ -162,6 +163,7 @@ export default function GymTracker() {
           ))}
         </div>
       )}
+      <WorkoutAgent onSaved={refresh} />
     </main>
   );
 }

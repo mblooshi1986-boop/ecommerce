@@ -98,3 +98,32 @@ export async function deleteSet(id: string) {
   const { error } = await supabase.from("workout_sets").delete().eq("id", id);
   if (error) throw error;
 }
+
+export type AgentPlan = {
+  exercises: { name: string; sets: { reps: number; weight: number }[] }[];
+  summary: string;
+};
+
+// Saves a plan from the workout agent as one workout with its exercises and sets.
+export async function saveAgentWorkout(plan: AgentPlan, date: string) {
+  const { data: workout, error: workoutError } = await supabase
+    .from("workouts")
+    .insert({ date })
+    .select("id")
+    .single();
+  if (workoutError) throw workoutError;
+
+  for (const ex of plan.exercises) {
+    const { data: exercise, error: exError } = await supabase
+      .from("workout_exercises")
+      .insert({ workout_id: workout.id, name: ex.name })
+      .select("id")
+      .single();
+    if (exError) throw exError;
+
+    const { error: setsError } = await supabase.from("workout_sets").insert(
+      ex.sets.map((s) => ({ exercise_id: exercise.id, reps: s.reps, weight: s.weight })),
+    );
+    if (setsError) throw setsError;
+  }
+}
