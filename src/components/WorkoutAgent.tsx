@@ -2,6 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { AgentPlan, saveAgentWorkout } from "@/lib/workouts";
+import { supabase } from "@/lib/supabase";
 
 const FUNCTION_URL = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/workout-agent`;
 const PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? "";
@@ -31,12 +32,15 @@ export default function WorkoutAgent({ onSaved }: { onSaved: () => Promise<void>
     setNotice(null);
     setPlan(null);
     try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("Sign in to use the workout agent.");
       const res = await fetch(FUNCTION_URL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           apikey: PUBLISHABLE_KEY,
-          Authorization: `Bearer ${PUBLISHABLE_KEY}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ prompt: text }),
       });
