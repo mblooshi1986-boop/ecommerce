@@ -38,11 +38,17 @@ const byCreated = (a: { created_at: string }, b: { created_at: string }) =>
   a.created_at.localeCompare(b.created_at);
 
 export async function fetchWorkouts(): Promise<Workout[]> {
+  // Admins can read every member's workouts, so filter to the signed-in user here.
+  const { data: userData } = await supabase.auth.getUser();
+  const userId = userData.user?.id;
+  if (!userId) return [];
+
   const { data, error } = await supabase
     .from("workouts")
     .select(
       "id, date, created_at, workout_exercises(id, name, created_at, workout_sets(id, reps, weight, created_at))",
     )
+    .eq("user_id", userId)
     .order("date", { ascending: false })
     .order("created_at", { ascending: true });
   if (error) throw error;
